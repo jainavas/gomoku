@@ -11,56 +11,135 @@
 using namespace Directions;
 
 // ===============================================
-// IMMEDIATE THREATS EVALUATION
+// SINGLE-PASS PATTERN COUNTING
+// ===============================================
+
+/**
+ * Scan the entire board ONCE and return all pattern counts.
+ * Replaces 5 separate countPatternType calls with a single O(19*19*4) pass.
+ */
+Evaluator::PatternCounts Evaluator::countAllPatterns(const GameState &state, int player)
+{
+	PatternCounts counts = {0, 0, 0, 0, 0};
+
+	for (int i = 0; i < GameState::BOARD_SIZE; i++)
+	{
+		for (int j = 0; j < GameState::BOARD_SIZE; j++)
+		{
+			if (state.board[i][j] != player)
+				continue;
+
+			for (int d = 0; d < MAIN_COUNT; d++)
+			{
+				int dx = MAIN[d][0];
+				int dy = MAIN[d][1];
+
+				if (!isLineStart(state, i, j, dx, dy, player))
+					continue;
+
+				PatternInfo pattern = analyzeLine(state, i, j, dx, dy, player);
+
+				// Skip dead shapes
+				if (pattern.maxReachable < 5 && pattern.consecutiveCount < 5)
+					continue;
+
+				int c = pattern.consecutiveCount;
+				int tp = pattern.totalPieces;
+				int fe = pattern.freeEnds;
+				bool gaps = pattern.hasGaps;
+
+				// Classify pattern (mirrors patternToScore logic)
+				if (tp >= 4)
+				{
+					if (c == 4 || (tp == 4 && gaps))
+					{
+						if (fe == 2) counts.fourOpen++;
+						else if (fe == 1) counts.fourHalf++;
+					}
+				}
+				if (tp == 3)
+				{
+					if (c == 3 || gaps)
+					{
+						if (fe == 2) counts.threeOpen++;
+						else if (fe == 1) counts.threeHalf++;
+					}
+				}
+				if (tp == 2 && fe == 2)
+				{
+					counts.twoOpen++;
+				}
+			}
+		}
+	}
+
+	return counts;
+}
+
+// ===============================================
+// COMBINED THREAT + COMBINATION EVALUATION
+// ===============================================
+
+/**
+ * Evaluate both immediate threats and pattern combinations
+ * using pre-computed pattern counts (single scan).
+ * Replaces evaluateImmediateThreats + evaluateCombinations.
+ */
+int Evaluator::evaluateThreatsAndCombinations(const GameState &state, int player,
+											  const PatternCounts &counts)
+{
+	int score = 0;
+
+	// --- Immediate threats (from evaluateImmediateThreats) ---
+
+	if (counts.fourOpen > 0)
+		score += 90000;
+
+	if (counts.fourHalf > 0)
+		score += 40000;
+
+	if (counts.threeOpen >= 2)
+		score += 50000;
+
+	// --- Combinations / forks (from evaluateCombinations) ---
+
+	// FOUR_HALF + THREE_OPEN fork
+	if (counts.fourHalf >= 1 && counts.threeOpen >= 1)
+		score += 80000;
+
+	// Double FOUR_HALF
+	if (counts.fourHalf >= 2)
+		score += 70000;
+
+	// Capture synergy
+	int myCaptures = state.captures[player - 1];
+	if (myCaptures >= 8 && counts.threeOpen >= 1)
+		score += 60000;
+
+	return score;
+}
+
+// ===============================================
+// LEGACY IMMEDIATE THREATS (kept for hasWinningThreats)
 // ===============================================
 
 /**
  * Evaluate immediate threats for a player
- * Combines pattern-based threats and capture threats
  */
 int Evaluator::evaluateImmediateThreats(const GameState &state, int player)
 {
-	int opponent = state.getOpponent(player);
 	int threatScore = 0;
 
-	// EFFICIENT LOGIC: Detect threats using existing patterns
-	bool myHasWinThreats = hasWinningThreats(state, player);
-	bool oppHasWinThreats = hasWinningThreats(state, opponent);
+	int fourOpen = countPatternType(state, player, 4, 2);
+	int fourHalf = countPatternType(state, player, 4, 1);
+	int threeOpen = countPatternType(state, player, 3, 2);
 
-	// 1. If I have mate-in-1 threats
-	if (myHasWinThreats)
-	{
-		threatScore += 90000; // Very good - I can win
-	}
-
-	// 2. CRITICAL: If opponent has mate-in-1 threats
-	if (oppHasWinThreats)
-	{
-		threatScore -= 105000; // Very bad - must defend
-	}
-
-	// 3. ORIGINAL LOGIC: Count four-patterns (as backup)
-	int myFourOpen = countPatternType(state, player, 4, 2);
-	int oppFourOpen = countPatternType(state, opponent, 4, 2);
-	int myFourHalf = countPatternType(state, player, 4, 1);
-	int oppFourHalf = countPatternType(state, opponent, 4, 1);
-
-	if (oppFourOpen > 0)
-	{
-		threatScore -= 80000;
-	}
-	if (oppFourHalf > 0)
-	{
-		threatScore -= 60000;
-	}
-	if (myFourOpen > 0)
-	{
-		threatScore += 70000;
-	}
-	if (myFourHalf > 0)
-	{
+	if (fourOpen > 0)
+		threatScore += 90000;
+	if (fourHalf > 0)
 		threatScore += 40000;
-	}
+	if (threeOpen >= 2)
+		threatScore += 50000;
 
 	return threatScore;
 }
@@ -186,6 +265,61 @@ int Evaluator::countPatternThroughPosition(const GameState &state,
 	}
 
 	return count;
+}
+
+// ===============================================
+// COMBINATION DETECTION (FORKS)
+// ===============================================
+
+/**
+ * Detect advantageous pattern combinations for a player.
+ * Forks are positions where two or more threats exist simultaneously,
+ * making them impossible to defend against in a single move.
+ *
+ * Detected combinations:
+ *   - FOUR_HALF + THREE_OPEN  (fork: forced response + secondary threat)
+ *   - Multiple FOUR_HALF       (double forced threats)
+ *   - THREE_OPEN + near capture win (alignment + capture synergy)
+ */
+int Evaluator::evaluateCombinations(const GameState &state, int player)
+{
+	int comboScore = 0;
+
+	// Gather pattern counts (these use cached countPatternType scans)
+	int fourHalf = countPatternType(state, player, 4, 1);
+	int threeOpen = countPatternType(state, player, 3, 2);
+
+	// fourOpen alone is already near-unstoppable; no combination bonus needed.
+	// Focus on combinations that create dual-purpose threats.
+
+	// 1. FOUR_HALF + THREE_OPEN fork:
+	//    Opponent must block the four, leaving the three free to extend.
+	if (fourHalf >= 1 && threeOpen >= 1)
+	{
+		comboScore += 80000;
+	}
+
+	// 2. Double FOUR_HALF:
+	//    Opponent can only block one four at a time → guaranteed win next move.
+	if (fourHalf >= 2)
+	{
+		comboScore += 70000;
+	}
+
+	// 3. Capture synergy:
+	//    Player is close to 10 captures (≥8) AND has an open three.
+	//    Forces opponent to decide between blocking alignment and preventing capture.
+	int myCaptures = state.captures[player - 1];
+	if (myCaptures >= 8 && threeOpen >= 1)
+	{
+		comboScore += 60000;
+	}
+
+	// 4. THREE_OPEN + FOUR_HALF already covered above.
+	//    Additional: multiple THREE_OPEN creates dual threats too,
+	//    but that's already scored in evaluateImmediateThreats.
+
+	return comboScore;
 }
 
 // ===============================================
@@ -323,7 +457,7 @@ std::vector<Evaluator::CaptureOpportunity> Evaluator::findAllCaptureOpportunitie
                 if (!state.isValid(x2, y2) || state.board[x2][y2] != opponent) 
                     continue;
                 
-                // ✅ Found a PAIR: (i,j) - (x2,y2)
+                // Found opponent pair: (i,j) - (x2,y2)
                 
                 // OPTION 1: Flank from FRONT
                 int xFront = x2 + dx, yFront = y2 + dy;
@@ -331,7 +465,7 @@ std::vector<Evaluator::CaptureOpportunity> Evaluator::findAllCaptureOpportunitie
                     // Do I have MY piece behind the pair?
                     int xBack = i - dx, yBack = j - dy;
                     if (state.isValid(xBack, yBack) && state.board[xBack][yBack] == player) {
-                        // ✅ Pattern: X-OO-[EMPTY] → I can play at EMPTY
+                        // Pattern: PLAYER-OO-[EMPTY] → capture by playing at EMPTY
                         CaptureOpportunity opp;
                         opp.position = Move(xFront, yFront);
                         opp.captured = {Move(i, j), Move(x2, y2)};
@@ -345,7 +479,7 @@ std::vector<Evaluator::CaptureOpportunity> Evaluator::findAllCaptureOpportunitie
                     // Do I have MY piece in front of the pair?
                     int xFront2 = x2 + dx, yFront2 = y2 + dy;
                     if (state.isValid(xFront2, yFront2) && state.board[xFront2][yFront2] == player) {
-                        // ✅ Pattern: [EMPTY]-OO-X → I can play at EMPTY
+                        // Pattern: [EMPTY]-OO-PLAYER → capture by playing at EMPTY
                         CaptureOpportunity opp;
                         opp.position = Move(xBack, yBack);
                         opp.captured = {Move(i, j), Move(x2, y2)};

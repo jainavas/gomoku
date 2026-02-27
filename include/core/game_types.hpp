@@ -5,7 +5,7 @@
 #include <vector>
 #include <cstdint>
 
-// Forward declaration para evitar dependencias circulares
+// Forward declaration to avoid circular dependencies
 class ZobristHasher;
 
 struct Move {
@@ -67,6 +67,11 @@ struct GameState {
      * Initializes the static hasher (call once at program start)
      */
     static void initializeHasher();
+    
+    /**
+     * Cleans up the static hasher (call once at program end)
+     */
+    static void cleanupHasher();
     
     /**
      * Updates the hash after applying a move

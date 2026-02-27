@@ -6,7 +6,7 @@
 #include "../core/audio_manager.hpp"
 #include <string>
 #include <chrono>
-#include <vector> // NUEVO: Para vector de tiempos de IA
+#include <vector>
 
 class GuiRenderer
 {
@@ -14,6 +14,7 @@ public:
 	enum AppState
 	{
 		MENU,
+		OPTIONS,
 		PLAYING,
 		GAME_OVER
 	};
@@ -24,6 +25,7 @@ public:
 		VS_HUMAN,
 		COLORBLIND,
 		RUST_AI,
+		OPTIONS_MENU,
 		QUIT,
 		NONE
 	};
@@ -33,23 +35,23 @@ private:
 	sf::RenderWindow window;
 	sf::Font font;
 	sf::Event event;
-	std::vector<sf::Texture> winAnimationFrames;    // Frames de la animación de victoria
-	sf::Sprite winAnimationSprite;                  // Sprite para mostrar la animación de victoria
-	int currentWinFrame;                            // Frame actual de la animación de victoria
-	sf::Clock winAnimationClock;                    // Reloj para controlar la animación de victoria
-	std::vector<sf::Texture> defeatAnimationFrames; // Frames de la animación de derrota
-	sf::Sprite defeatAnimationSprite;               // Sprite para mostrar la animación de derrota
-	int currentDefeatFrame;                         // Frame actual de la animación de derrota
-	sf::Clock defeatAnimationClock;                 // Reloj para controlar la animación de derrota
+	std::vector<sf::Texture> winAnimationFrames;    // Win animation frames
+	sf::Sprite winAnimationSprite;                  // Win animation sprite
+	int currentWinFrame;                            // Current win animation frame
+	sf::Clock winAnimationClock;                    // Win animation timer
+	std::vector<sf::Texture> defeatAnimationFrames; // Defeat animation frames
+	sf::Sprite defeatAnimationSprite;               // Defeat animation sprite
+	int currentDefeatFrame;                         // Current defeat animation frame
+	sf::Clock defeatAnimationClock;                 // Defeat animation timer
 
 	// App state
 	AppState currentState;
-	int selectedMenuOption; // Para clicks reales
-	int hoveredMenuOption;	// NUEVO: Para hover effects
-	Move pendingMove;		// Para capturar clicks del usuario
+	int selectedMenuOption; // Selected via click
+	int hoveredMenuOption;	// For hover visual effects
+	Move pendingMove;		// Captures user clicks
 	bool moveReady;
-	Move hoverPosition; // NUEVO: Para hover en el tablero
-	Move lastAiMove;	// NUEVO: Última ficha colocada por la IA
+	Move hoverPosition; // Current board hover position
+	Move lastAiMove;	// Last AI piece placement
 	std::vector<Move> winningLine;
 
 	// Visual constants
@@ -63,7 +65,7 @@ private:
 	// Colors
 	sf::Color backgroundColor;
 	sf::Color boardLineColor;
-	sf::Color player1Color; // Humano
+	sf::Color player1Color; // Human
 	sf::Color player2Color; // AI
 	sf::Color hoverColor;
 
@@ -78,7 +80,7 @@ public:
 
 	// Core functionality - reemplaza Display
 	bool isWindowOpen() const;
-	void processEvents(); // Procesa eventos sin bloquear
+	void processEvents(); // Process events without blocking
 	void render(const GameState &state, int aiTimeMs = 0);
 
 	// Game flow control
@@ -89,7 +91,9 @@ public:
 	// State management
 	void setState(AppState newState) { 
         currentState = newState; 
-        if (newState != GAME_OVER) {
+        if (newState == GAME_OVER) {
+            showGameOverAnimation = true;  // Show animation on entering GAME_OVER
+        } else {
             gameOverButtonsPositionValid = false; // Reset cuando salimos de game over
         }
     }
@@ -98,13 +102,13 @@ public:
 	Move getUserMove(); // Non-blocking, returns pending move
 	void clearUserMove() { moveReady = false; }
 	void refreshSelectedMenuOption() { selectedMenuOption = -1; }
-	void setLastAiMove(const Move &move) { lastAiMove = move; } // NUEVO: Para resaltar la última jugada de la IA
-	void resetColorblindMode() { isColorblindMode = false; } // NUEVO: Resetear modo colorblind
+	void setLastAiMove(const Move &move) { lastAiMove = move; } // Highlight the AI's last move
+	void resetColorblindMode() { isColorblindMode = false; } // Reset colorblind mode
 
-	// NUEVO: Métodos para estadísticas de tiempo de IA
+	// AI time statistics
 	    void addAiTime(int timeMs);     // Add a new AI time
-	float getAverageAiTime() const; // Obtener tiempo promedio
-	void resetAiStats();			// Reiniciar estadísticas
+	float getAverageAiTime() const; // Get average AI thinking time
+	void resetAiStats();			// Reset statistics
 
 	void setSuggestion(const Move &move)
 	{
@@ -112,14 +116,16 @@ public:
 		showSuggestion = move.isValid();
 	}
 
-	// NUEVO: Limpiar sugerencia
+	// Clear active suggestion
 	void clearSuggestion()
 	{
 		currentSuggestion = Move(-1, -1);
 		showSuggestion = false;
 	}
 
-	// NUEVO: Métodos para manejar errores de movimiento
+	bool hasSuggestion() const { return showSuggestion; }
+
+	// Invalid move error handling
 	void showInvalidMoveError(const Move& move);
 	void clearInvalidMoveError();
 	void setWinningLine(const std::vector<Move>& line) { winningLine = line; }
@@ -131,10 +137,23 @@ public:
 	void playVictorySound() { audioManager.playSound("victory"); }
 	void playDefeatSound() { audioManager.playSound("defeat"); }
 	void toggleMute() { audioManager.toggleMute(); }
+	
+	// Options menu controls
+	void setMusicVolume(float vol) { audioManager.setMusicVolume(vol); }
+	void setSoundVolume(float vol) { audioManager.setSoundVolume(vol); }
+	float getMusicVolume() const { return musicVolume; }
+	float getSoundVolume() const { return soundVolume; }
+	bool isSoundEnabled() const { return soundEnabled; }
+	bool isMusicEnabled() const { return musicEnabled; }
+	void toggleSound() { soundEnabled = !soundEnabled; audioManager.setSoundVolume(soundEnabled ? soundVolume : 0); }
+	void toggleMusic() { musicEnabled = !musicEnabled; audioManager.setMusicVolume(musicEnabled ? musicVolume : 0); }
+	bool isDebugEnabled() const { return debugEnabled; }
+	void toggleDebug() { debugEnabled = !debugEnabled; }
 
 private:
 	// Internal rendering methods
 	void renderMenu();
+	void renderOptions();
 	void renderGame(const GameState &state, int aiTimeMs);
     void renderGameOver(const GameState &state); // FIXED: Receive state to show winner
 	
@@ -155,7 +174,7 @@ private:
 	void drawText(const std::string &text, int x, int y, int size = 24,
 				  sf::Color color = sf::Color::White);
 	void drawGameInfo(const GameState &state, int aiTimeMs);
-	void drawInvalidMoveIndicator(); // NUEVO: Para mostrar error en el tablero
+	void drawInvalidMoveIndicator(); // Show error indicator on board
 
 	// Utility functions
 	sf::Vector2i boardPositionToPixel(int boardX, int boardY) const;
@@ -166,21 +185,22 @@ private:
 
 	// Event handling helpers
 	void handleMenuClick(int x, int y);
+	void handleOptionsClick(int x, int y);
 	void handleGameClick(int x, int y);
-	void handleGameOverClick(int x, int y); // NUEVO
+	void handleGameOverClick(int x, int y);
 	void handleMouseMove(int x, int y);
 
 	// Member variables for hover position
 
-	    // NEW: Variables for AI time statistics
-	std::vector<int> aiTimes; // Almacenar todos los tiempos de IA
-	int totalAiTime;		  // Suma total de tiempos
-	int aiMoveCount;		  // Número de movimientos de IA realizados
+	    // AI time statistics
+	std::vector<int> aiTimes; // All AI thinking times
+	int totalAiTime;		  // Total accumulated time
+	int aiMoveCount;		  // Number of AI moves made
 
 	Move currentSuggestion;
     bool showSuggestion;
 	
-	    // NEW: Variables for handling invalid move errors
+	    // Invalid move error state
 	std::string errorMessage;
 	sf::Clock errorTimer;
 	bool showError;
@@ -189,7 +209,21 @@ private:
 	// Posiciones exactas de botones de Game Over (calculadas en renderGameOver)
 	int gameOverButtonsY;
 	bool gameOverButtonsPositionValid;
-	bool isColorblindMode;	// NUEVO: Flag para el modo colorblind
+	bool isColorblindMode;	// Colorblind mode flag
+	
+	// Winner tracking (set by showGameResult, used by renderGameOver)
+	int storedWinner = 0;
+	
+	// Animation skip control
+	bool showGameOverAnimation;  // Whether to show win/defeat animation
+	int nextButtonX, nextButtonY, nextButtonWidth, nextButtonHeight;  // NEXT button position
+	
+	// Options state
+	bool debugEnabled;
+	bool soundEnabled;
+	bool musicEnabled;
+	float musicVolume;
+	float soundVolume;
 	
 	// Audio
 	AudioManager audioManager;
